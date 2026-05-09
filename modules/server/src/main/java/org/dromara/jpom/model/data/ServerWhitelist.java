@@ -19,6 +19,8 @@ import org.dromara.jpom.common.i18n.I18nMessageUtil;
 import org.springframework.util.Assert;
 
 import java.io.File;
+import java.net.MalformedURLException;
+import java.net.URL;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -97,9 +99,31 @@ public class ServerWhitelist extends BaseJsonModel {
     public void checkAllowRemoteDownloadHost(String url) {
         Set<String> allowRemoteDownloadHost = this.getAllowRemoteDownloadHost();
         Assert.state(CollUtil.isNotEmpty(allowRemoteDownloadHost), I18nMessageUtil.get("i18n.remote_addresses_not_configured.275e"));
-        List<String> collect = allowRemoteDownloadHost.stream()
-            .filter(s -> StrUtil.startWith(url, s))
-            .collect(Collectors.toList());
-        Assert.state(CollUtil.isNotEmpty(collect), I18nMessageUtil.get("i18n.disallowed_download.06a3"));
+        // Parse the request URL and compare on the host component only.
+        // Reject URLs whose userinfo (`user:pass@`) is non-empty so an attacker
+        // cannot smuggle an allowlisted prefix into the userinfo while the
+        // real host points elsewhere (RFC 3986).
+        URL requestedUrl;
+        try {
+            requestedUrl = new URL(url);
+        } catch (MalformedURLException e) {
+            throw new IllegalStateException(I18nMessageUtil.get("i18n.disallowed_download.06a3"));
+        }
+        Assert.state(StrUtil.isEmpty(requestedUrl.getUserInfo()), I18nMessageUtil.get("i18n.disallowed_download.06a3"));
+        String reqHost = requestedUrl.getHost();
+        Assert.state(StrUtil.isNotEmpty(reqHost), I18nMessageUtil.get("i18n.disallowed_download.06a3"));
+        boolean ok = allowRemoteDownloadHost.stream().anyMatch(s -> {
+            try {
+                String allowHost = new URL(s).getHost();
+                if (StrUtil.isEmpty(allowHost)) {
+                    return false;
+                }
+                return reqHost.equalsIgnoreCase(allowHost)
+                    || reqHost.toLowerCase().endsWith("." + allowHost.toLowerCase());
+            } catch (MalformedURLException e) {
+                return false;
+            }
+        });
+        Assert.state(ok, I18nMessageUtil.get("i18n.disallowed_download.06a3"));
     }
 }
